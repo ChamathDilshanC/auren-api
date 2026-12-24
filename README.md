@@ -1,0 +1,119 @@
+# auren-api
+
+FastAPI service for the AUREN lookbook store: the **public catalog** read by the
+storefront and the **admin API** used by the admin panel. It is the only component that
+writes to Supabase and the only holder of the service-role key.
+
+Part of the [AUREN platform](https://github.com/ChamathDilshanC/auren) (mounted at
+`services/api`). Architecture, API contract and schema docs live in the parent repo:
+`docs/ARCHITECTURE.md`, `docs/API_SPEC.md`, `docs/DATABASE_SCHEMA.md`.
+
+## Capabilities
+
+| Capability | Status |
+|---|---|
+| `GET /health`, `GET /v1/catalog` (published content only, cache headers) | Implemented · Verified (pytest) |
+| Admin CRUD for looks and products, reorder, currencies, settings | Implemented · Verified (pytest) |
+| Supabase JWT verification (HS256 secret or JWKS/ES256) + `app_metadata.role = admin` | Implemented · Verified (pytest) |
+| Image uploads (PNG/WebP/JPEG by magic bytes, size limit) to Supabase Storage or local dir | Implemented · Verified (pytest) |
+| In-memory backend (seeded) and Supabase PostgREST backend | Implemented · Verified (pytest + mock transport) |
+
+## Stack
+
+Python ≥ 3.12 · FastAPI · Pydantic v2 + pydantic-settings · httpx · PyJWT[crypto] ·
+python-multipart · uvicorn — managed with **uv** (`uv.lock` committed). Dev: ruff, mypy, pytest.
+
+## Prerequisites
+
+- [uv](https://docs.astral.sh/uv/) ≥ 0.5 (installs Python 3.13 from `.python-version` if needed)
+- Optional: a Supabase project, or the parent repo's local stack (`supabase start`)
+
+## Setup and run
+
+```bash
+uv sync
+cp .env.example .env          # defaults: DATA_BACKEND=memory, no Supabase needed
+uv run uvicorn app.main:create_app --factory --reload --port 8000
+```
+
+- OpenAPI UI: <http://localhost:8000/docs> (disabled when `APP_ENV=production`)
+- Catalog: <http://localhost:8000/v1/catalog>
+
+### Against Supabase
+
+From the parent repo root: `supabase start` (AUREN uses ports 554xx), then
+`supabase status -o env` to read the URL and keys. In `.env`:
+
+```dotenv
+DATA_BACKEND=supabase
+SUPABASE_URL=http://127.0.0.1:55421
+SUPABASE_SERVICE_ROLE_KEY=<service_role / secret key>
+# SUPABASE_JWT_SECRET=<only if your project still signs with the legacy HS256 secret>
+```
+
+Admin access requires a Supabase user whose `app_metadata.role` is `admin` — create one
+with the parent repo's `scripts/create-admin-user.mjs`.
+
+## Configuration
+
+All variables are documented in [`.env.example`](.env.example). Settings are validated at
+startup (`app/core/config.py`): the Supabase backend requires URL + service key, and
+`APP_ENV=production` refuses the in-memory backend.
+
+## Quality gates
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy            # strict
+uv run pytest
+```
+
+CI (`.github/workflows/ci.yml`) runs the same four steps on every PR and push to `main`.
+
+## Seed data
+
+`app/data/seed_catalog.json` is the single source of truth for the five reference looks,
+twelve products, four currencies and default settings. It seeds the memory backend
+directly and generates the database seed:
+
+```bash
+uv run python -m scripts.generate_seed_sql > ../../supabase/seed.sql   # from services/api in the parent checkout
+```
+
+## Project structure
+
+```text
+app/
+├── main.py                 app factory, middleware, routers
+├── container.py            dependency wiring per backend
+├── api/deps.py             container access, require_admin
+├── api/routes/             public.py (health, catalog) · admin.py
+├── core/                   config · errors (envelope) · logging · security (JWT)
+├── schemas/catalog.py      Pydantic models
+├── services/               catalog_service.py (business rules)
+├── repositories/           base (Protocol) · memory · supabase (PostgREST)
+├── storage/images.py       upload validation + local / Supabase storage
+└── data/seed_catalog.json  seed source of truth
+scripts/generate_seed_sql.py
+tests/                      pytest suite
+```
+
+## Error format
+
+```json
+{ "error": { "code": "validation_error", "message": "Update is invalid", "details": [] } }
+```
+
+Codes: `validation_error` 422 · `unauthenticated` 401 · `forbidden` 403 · `not_found` 404 ·
+`conflict` 409 · `payload_too_large` 413 · `unsupported_media_type` 415 ·
+`upstream_error` 502 · `service_unavailable` 503 · `internal_error` 500.
+
+## Contributing
+
+Follow the parent repository's [CONTRIBUTING.md](https://github.com/ChamathDilshanC/auren/blob/main/CONTRIBUTING.md)
+and [AGENTS.md](AGENTS.md). Maintainer: [@ChamathDilshanC](https://github.com/ChamathDilshanC).
+
+## License
+
+No license has been chosen yet.
