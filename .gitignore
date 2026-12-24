@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment (never commit real credentials)
+.env
+.env.*
+!.env.example
+
+# Local development uploads
+var/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
