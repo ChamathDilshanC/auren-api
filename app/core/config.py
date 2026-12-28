@@ -8,7 +8,7 @@ Description:
 
 Author: ChamathDilshanC
 Created: 2026-12-24
-Last Modified: 2026-12-24
+Last Modified: 2026-12-28
 """
 
 from functools import lru_cache
@@ -67,12 +67,22 @@ class Settings(BaseSettings):
             )
         if self.app_env == "production" and self.data_backend == "memory":
             raise ValueError("APP_ENV=production must not use the in-memory data backend")
+        if self.app_env == "production" and any(
+            origin == "*" or not origin.startswith("https://") for origin in self.cors_origin_list
+        ):
+            # Browsers may call the API only from the store's own HTTPS sites.
+            raise ValueError("APP_ENV=production allows only explicit https:// CORS_ORIGINS")
         return self
 
     @property
     def cors_origin_list(self) -> list[str]:
-        """CORS allowlist parsed from the comma-separated `CORS_ORIGINS` value."""
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        """CORS allowlist parsed from the comma-separated `CORS_ORIGINS` value.
+
+        A trailing slash is dropped because a browser's `Origin` header never has one.
+        """
+        return [
+            origin.strip().rstrip("/") for origin in self.cors_origins.split(",") if origin.strip()
+        ]
 
     @property
     def jwks_url(self) -> str | None:

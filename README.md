@@ -13,6 +13,7 @@ Part of the [AUREN platform](https://github.com/ChamathDilshanC/auren) (mounted 
 | Capability | Status |
 |---|---|
 | `GET /health`, `GET /v1/catalog` (published content only, cache headers) | Implemented · Verified (pytest) |
+| Public documentation page at `/` (hash-based CSP, public contract only) | Implemented · Verified (pytest + browser) |
 | Admin CRUD for looks and products, reorder, currencies, settings | Implemented · Verified (pytest) |
 | Supabase JWT verification (HS256 secret or JWKS/ES256) + `app_metadata.role = admin` | Implemented · Verified (pytest) |
 | Image uploads (PNG/WebP/JPEG by magic bytes, size limit) to Supabase Storage or local dir | Implemented · Verified (pytest) |
@@ -36,6 +37,7 @@ cp .env.example .env          # defaults: DATA_BACKEND=memory, no Supabase neede
 uv run uvicorn app.main:create_app --factory --reload --port 8000
 ```
 
+- Documentation page: <http://localhost:8000/> (served in every environment)
 - OpenAPI UI: <http://localhost:8000/docs> (disabled when `APP_ENV=production`)
 - Catalog: <http://localhost:8000/v1/catalog>
 
@@ -58,7 +60,30 @@ with the parent repo's `scripts/create-admin-user.mjs`.
 
 All variables are documented in [`.env.example`](.env.example). Settings are validated at
 startup (`app/core/config.py`): the Supabase backend requires URL + service key, and
-`APP_ENV=production` refuses the in-memory backend.
+`APP_ENV=production` refuses the in-memory backend and any `CORS_ORIGINS` entry that is not
+an explicit `https://` origin (no `*`). Set `CORS_ORIGINS` to the storefront and admin
+domains only.
+
+## Documentation page
+
+`GET /` serves a static reference page, `app/web/docs.html`, rendered by
+`app/web/docs_page.py`. It covers only the public contract (`/health`, `/v1/catalog`,
+models, errors, caching) and says that `/v1/admin` exists without listing its routes. It
+must never contain keys, project URLs, bucket names or other configuration:
+`tests/test_docs_page.py` fails on such strings.
+
+The page is served with a Content-Security-Policy built from the SHA-256 hashes of its one
+inline `<style>` and one inline `<script>`, so:
+
+- keep exactly those two blocks and no inline `on…=` handlers or `style=` attributes (the
+  test suite checks this);
+- the hashes are recomputed at startup, so edits need no manual CSP change;
+- the page cannot be framed (`frame-ancestors 'none'`, `X-Frame-Options: DENY`). To preview
+  it at narrow widths, load its HTML into an iframe's `srcdoc` rather than its URL.
+
+Every other response also carries `X-Frame-Options: DENY` and
+`Content-Security-Policy: frame-ancestors 'none'`, alongside `nosniff` and
+`Referrer-Policy: no-referrer`.
 
 ## Deploying on Vercel
 
@@ -105,12 +130,13 @@ app/
 ├── asgi.py                 module-level app for Vercel (`[tool.vercel] entrypoint`)
 ├── container.py            dependency wiring per backend
 ├── api/deps.py             container access, require_admin
-├── api/routes/             public.py (health, catalog) · admin.py
+├── api/routes/             docs.py (page at /) · public.py (health, catalog) · admin.py
 ├── core/                   config · errors (envelope) · logging · security (JWT)
 ├── schemas/catalog.py      Pydantic models
 ├── services/               catalog_service.py (business rules)
 ├── repositories/           base (Protocol) · memory · supabase (PostgREST)
 ├── storage/images.py       upload validation + local / Supabase storage
+├── web/                    docs.html (documentation page) · docs_page.py (render + CSP)
 └── data/seed_catalog.json  seed source of truth
 scripts/generate_seed_sql.py
 tests/                      pytest suite
@@ -122,8 +148,9 @@ tests/                      pytest suite
 { "error": { "code": "validation_error", "message": "Update is invalid", "details": [] } }
 ```
 
-Codes: `validation_error` 422 · `unauthenticated` 401 · `forbidden` 403 · `not_found` 404 ·
-`conflict` 409 · `payload_too_large` 413 · `unsupported_media_type` 415 ·
+Codes: `bad_request` 400 · `validation_error` 422 · `unauthenticated` 401 · `forbidden` 403 ·
+`not_found` 404 · `method_not_allowed` 405 · `conflict` 409 · `payload_too_large` 413 ·
+`unsupported_media_type` 415 ·
 `upstream_error` 502 · `service_unavailable` 503 · `internal_error` 500.
 
 ## Contributing

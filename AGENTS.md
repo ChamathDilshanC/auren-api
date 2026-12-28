@@ -30,6 +30,7 @@ FastAPI service exposing the public storefront catalog and the admin API. It is 
 | `app/services/` | Business rules (publication, ordering, merge-then-validate) |
 | `app/repositories/` | `CatalogRepository` protocol + memory and PostgREST backends |
 | `app/storage/images.py` | Upload validation (magic bytes, size) and storage adapters |
+| `app/web/` | Public documentation page at `/` (static HTML + hash-based CSP); public contract only, never secrets or admin routes |
 | `app/core/` | Settings, errors (envelope), logging, JWT verification |
 | `app/data/seed_catalog.json` | **Seed source of truth** (regenerate `supabase/seed.sql` from it) |
 | `tests/` | pytest suite (memory backend, mock transports) |

@@ -5,11 +5,12 @@ Description:
     Application factory. Run with
     `uv run uvicorn app.main:create_app --factory --reload --port 8000`.
     Configures CORS, request logging, security headers, error handlers,
-    routers and (for local development) the `/uploads` static mount.
+    routers (documentation page, public catalog, admin) and, for local
+    development, the `/uploads` static mount.
 
 Author: ChamathDilshanC
 Created: 2026-12-24
-Last Modified: 2026-12-24
+Last Modified: 2026-12-28
 """
 
 import logging
@@ -22,7 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
-from app.api.routes import admin, public
+from app.api.routes import admin, docs, public
 from app.container import AppContainer, build_container
 from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
@@ -39,6 +40,10 @@ async def _log_and_harden(
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
+    # Nothing the API serves is meant to be framed (clickjacking defence for every
+    # response; the docs page sets its own, stricter policy).
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
     logger.info(
         "request",
         extra={
@@ -95,6 +100,7 @@ def create_app(
     app.middleware("http")(_log_and_harden)
     register_error_handlers(app)
 
+    app.include_router(docs.router)
     app.include_router(public.router)
     app.include_router(admin.router)
 
