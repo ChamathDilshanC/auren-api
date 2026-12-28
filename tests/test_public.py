@@ -47,7 +47,7 @@ def test_catalog_first_look_matches_specification(client: TestClient) -> None:
 
 def test_catalog_has_cache_header(client: TestClient) -> None:
     response = client.get("/v1/catalog")
-    assert response.headers["cache-control"] == "public, max-age=15, s-maxage=30"
+    assert response.headers["cache-control"] == "public, max-age=0, must-revalidate"
 
 
 def test_unpublished_content_is_hidden(client: TestClient, admin_headers: dict[str, str]) -> None:

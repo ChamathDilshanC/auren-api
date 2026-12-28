@@ -2,10 +2,10 @@
 Module: container.py
 
 Description:
-    Composition root: builds the repository, image storage, token verifier and
-    catalog service (with its live exchange-rate source) for the configured
-    backend. Tests build containers with injected transports and key sources
-    instead of patching globals.
+    Composition root: builds the repository, image storage, token verifier,
+    catalog service (with its live exchange-rate source) and the storefront
+    cache notifier for the configured backend. Tests build containers with
+    injected transports and key sources instead of patching globals.
 
 Author: ChamathDilshanC
 Created: 2026-12-24
@@ -24,6 +24,7 @@ from app.repositories.memory import InMemoryCatalogRepository, load_seed
 from app.repositories.supabase import SupabaseCatalogRepository
 from app.services.catalog_service import CatalogService
 from app.services.fx_rates import ExchangeRateSource, LiveExchangeRates
+from app.services.storefront_cache import StorefrontCache, StorefrontRevalidator
 from app.storage.images import ImageStorage, LocalImageStorage, SupabaseImageStorage
 
 
@@ -37,6 +38,7 @@ class AppContainer:
     verifier: TokenVerifier
     catalog: CatalogService
     rates: ExchangeRateSource | None = None
+    storefront: StorefrontCache | None = None
 
     async def aclose(self) -> None:
         """Close network clients owned by the container."""
@@ -44,6 +46,8 @@ class AppContainer:
         await self.storage.aclose()
         if self.rates is not None:
             await self.rates.aclose()
+        if self.storefront is not None:
+            await self.storefront.aclose()
 
 
 def build_container(
@@ -52,6 +56,7 @@ def build_container(
     transport: httpx.AsyncBaseTransport | None = None,
     key_source_factory: Callable[[str], SigningKeySource] | None = None,
     fx_transport: httpx.AsyncBaseTransport | None = None,
+    storefront_transport: httpx.AsyncBaseTransport | None = None,
 ) -> AppContainer:
     """Wire dependencies for the configured data backend.
 
@@ -60,6 +65,7 @@ def build_container(
         transport: Optional httpx transport for Supabase calls (tests).
         key_source_factory: Optional JWKS key-source factory (tests).
         fx_transport: Optional httpx transport for the live-rate sources (tests).
+        storefront_transport: Optional httpx transport for storefront revalidation (tests).
 
     Returns:
         A ready container.
@@ -108,6 +114,16 @@ def build_container(
         if settings.fx_rates_enabled
         else None
     )
+    storefront = (
+        StorefrontRevalidator(
+            url=settings.storefront_revalidate_url,
+            secret=settings.storefront_revalidate_secret.get_secret_value(),
+            timeout_seconds=settings.storefront_revalidate_timeout_seconds,
+            transport=storefront_transport,
+        )
+        if settings.storefront_revalidate_url and settings.storefront_revalidate_secret
+        else None
+    )
     return AppContainer(
         settings=settings,
         repository=repository,
@@ -115,4 +131,5 @@ def build_container(
         verifier=verifier,
         catalog=CatalogService(repository, rates=rates),
         rates=rates,
+        storefront=storefront,
     )

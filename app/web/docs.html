@@ -334,7 +334,7 @@ catalog = response.json()</code></pre>
     </table></div>
 
     <h2 id="caching">Caching and freshness<a class="anchor" href="#caching" aria-label="Link to Caching and freshness">#</a></h2>
-    <p><code>GET /v1/catalog</code> answers with <code>Cache-Control: public, max-age=15, s-maxage=30</code>. Browsers may reuse a response for 15 seconds and shared caches for 30. Changes made in the admin panel usually reach every client within a minute.</p>
+    <p><code>GET /v1/catalog</code> answers with <code>Cache-Control: public, max-age=0, must-revalidate</code>, so every request reads the current catalog. The storefront keeps its own copy and is told to refresh it after each change in the admin panel, so a change shows on the next page load.</p>
     <p>Exchange rates are refreshed from a live daily feed at most once an hour. The feed itself publishes once a day, so treat rates as daily reference rates, not market quotes.</p>
     <p>Poll no more often than every 30 seconds. Private endpoints are never cached (<code>no-store</code>).</p>
 
