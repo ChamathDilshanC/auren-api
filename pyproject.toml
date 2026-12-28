@@ -44,3 +44,7 @@ plugins = ["pydantic.mypy"]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
+
+
+[tool.vercel]
+entrypoint = "app.asgi:app"
