@@ -1,7 +1,7 @@
 # auren-api
 
-FastAPI service for the AUREN lookbook store: the **public catalog** read by the
-storefront and the **admin API** used by the admin panel. It is the only component that
+FastAPI service for the AUREN lookbook store: the **public catalog and order endpoint** used
+by the storefront and the **admin API** used by the admin panel. It is the only component that
 writes to Supabase and the only holder of the service-role key.
 
 Part of the [AUREN platform](https://github.com/ChamathDilshanC/auren) (mounted at
@@ -14,6 +14,11 @@ Part of the [AUREN platform](https://github.com/ChamathDilshanC/auren) (mounted 
 |---|---|
 | `GET /health`, `GET /v1/catalog` (published content only, no CDN copy: `max-age=0, must-revalidate`) | Implemented · Verified (pytest) |
 | On-demand storefront refresh after every successful admin change (`STOREFRONT_REVALIDATE_*`) | Implemented · Verified (pytest + local end-to-end) |
+| Product categories with their own sizes, and a footwear conversion chart (`GET /v1/size-guide`) | Implemented · Verified (pytest) |
+| Orders (`POST /v1/orders`): priced from the catalog, idempotent, payment in test mode | Implemented · Verified (pytest + local end-to-end) |
+| First-in, first-out stock with receipts, write-offs and a movement ledger | Implemented · Verified (pytest + pgTAP + local end-to-end) |
+| Timed drops with a start, an optional end and a limit per order | Implemented · Verified (pytest + local end-to-end) |
+| Order handling (status flow, cancel and restock) and sales and stock statistics | Implemented · Verified (pytest + local end-to-end) |
 | Public documentation page at `/` (hash-based CSP, public contract only) | Implemented · Verified (pytest + browser) |
 | Admin CRUD for looks and products, reorder, currencies, settings | Implemented · Verified (pytest) |
 | Default display currency (`settings.default_currency`, seeded as LKR) that must stay active | Implemented · Verified (pytest) |
@@ -116,11 +121,66 @@ storefront request, and so did changing it back.
 active currency, and the default currency cannot be deactivated. If a direct database edit
 deactivates it anyway, the catalog reports `USD`.
 
+## Sizes
+
+Each product has a `category`, and each category has its own sizes (`app/services/sizing.py`,
+the only place they are defined):
+
+| Category | Sizes |
+|---|---|
+| `outerwear`, `tops`, `dresses`, `bottoms` | XS, S, M, L, XL, XXL |
+| `footwear` | EU 36 to 47 |
+| `accessories` | "One size" on its own, or XS to XXL |
+
+Creating a product, or changing its category or sizes, checks the sizes against the category
+(422 with the allowed sizes) and stores them in chart order. The footwear chart (EU, UK, US
+men, US women and foot length in cm) is **computed** from the definitions of the size
+systems. It never changes, so an external size API would only add latency and a way to fail.
+Brands vary, so treat the chart as a guide. The admin and the
+storefront both read it, from `GET /v1/size-guide` or the catalog's `size_guide`.
+
+## Orders, stock and drops
+
+- **Placing an order** (`app/services/order_service.py`): the API prices the order from the
+  catalog and compares the result with `expected_total_usd`, the total the shopper saw. The
+  same `idempotency_key` always returns the same order, so a retry cannot order twice.
+  Unknown fields are refused, so card details can never be submitted. Payment is in **test
+  mode**: only the chosen method is stored.
+- **Refusals** are 409 `conflict` errors with a machine-readable `error.details.reason`:
+
+  | Reason | Meaning | Extra details |
+  |---|---|---|
+  | `insufficient_stock` | Fewer units left than ordered | `product_id`, `size`, `available` |
+  | `product_unavailable` | Unpublished, deleted, or the size is no longer offered | `product_id` (when known) |
+  | `price_changed` | The total differs from `expected_total_usd` | `total_usd` |
+  | `drop_not_started`, `drop_ended` | Outside the drop's window | `product_id` |
+  | `drop_limit` | More units than the drop allows per order | `product_id`, `max_per_order` |
+  | `order_changed` | (Admin) someone else changed the order first | none |
+
+- **Stock is first in, first out.** Every delivery is a lot with a cost. An order takes units
+  from the oldest lot first, in one database transaction that locks the product, so parallel
+  orders cannot oversell. Cancelling returns units to the lots they came from.
+- **Stock is opt-in per product.** A product is always available until its first delivery is
+  recorded. From then on it can sell out. The public catalog shows at most 10 units per size.
+- **Order status:** `new` → `packed` → `shipped` → `delivered`. Pickups go from `packed` to
+  `delivered`. An order can be cancelled until it is delivered.
+- **Drops** release products at a time. Before the start and after the end, their products
+  are visible but cannot be bought. Deleting a drop puts its products on sale at once.
+- **If stock cannot be read,** the catalog is still served, with `stock: null` and no drops.
+  Products in a drop then cannot be bought, and orders still check the real stock.
+
+The rules that must be atomic live in Postgres functions (`place_order`, `receive_stock`,
+`write_off_stock`, `transition_order`) in the parent repository's migrations. **Apply those
+migrations before deploying this version.**
+
+**Known limit:** `POST /v1/orders` is public and has no rate limit of its own. Add one at the
+edge (for example a Vercel Firewall rule) before taking real orders.
+
 ## Documentation page
 
 `GET /` serves a static reference page, `app/web/docs.html`, rendered by
 `app/web/docs_page.py`. It covers only the public contract (`/health`, `/v1/catalog`,
-models, errors, caching) and says that `/v1/admin` exists without listing its routes. It
+`/v1/size-guide`, `/v1/orders`, models, errors, caching) and says that `/v1/admin` exists without listing its routes. It
 must never contain keys, project URLs, bucket names or other configuration:
 `tests/test_docs_page.py` fails on such strings.
 
@@ -167,7 +227,7 @@ CI (`.github/workflows/ci.yml`) runs the same four steps on every PR and push to
 ## Seed data
 
 `app/data/seed_catalog.json` is the single source of truth for the five reference looks,
-twelve products, five currencies (LKR, the default, plus USD, EUR, GBP and JPY) and default
+twelve products (with their categories and sizes), five currencies (LKR, the default, plus USD, EUR, GBP and JPY) and default
 settings. It seeds the memory backend directly and generates the database seed, which inserts
 currencies before settings because `store_settings.default_currency` references them:
 
@@ -183,11 +243,15 @@ app/
 ├── asgi.py                 module-level app for Vercel (`[tool.vercel] entrypoint`)
 ├── container.py            dependency wiring per backend
 ├── api/deps.py             container access, require_admin
-├── api/routes/             docs.py (page at /) · public.py (health, catalog) · admin.py
+├── api/routes/             docs.py (page at /) · public.py (health, catalog, size guide) ·
+│                           admin.py (catalog) · commerce.py (orders, stock, drops)
 ├── core/                   config · errors (envelope) · logging · security (JWT)
-├── schemas/catalog.py      Pydantic models
-├── services/               catalog_service.py (business rules) · fx_rates.py (live rates)
-├── repositories/           base (Protocol) · memory · supabase (PostgREST)
+├── schemas/                catalog.py · commerce.py (Pydantic models)
+├── services/               catalog_service · order_service · stock_service · drop_service ·
+│                           sizing (sizes per category) · day_window (chart days) ·
+│                           fx_rates (live rates) · storefront_cache (refresh call)
+├── repositories/           base, commerce_base (Protocols) · memory, commerce_memory ·
+│                           supabase, commerce_supabase (PostgREST, sharing postgrest.py)
 ├── storage/images.py       upload validation + local / Supabase storage
 ├── web/                    docs.html (documentation page) · docs_page.py (render + CSP)
 └── data/seed_catalog.json  seed source of truth

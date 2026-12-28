@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from app.repositories.commerce_memory import InMemoryCommerceRepository
 from app.repositories.memory import InMemoryCatalogRepository, load_seed
 from app.services.catalog_service import CatalogService
 
@@ -271,7 +272,7 @@ def test_default_currency_cannot_be_deactivated(
 def test_catalog_falls_back_to_usd_when_the_default_is_inactive() -> None:
     # Only possible through a direct database edit; the catalog must stay usable.
     repository = InMemoryCatalogRepository(load_seed())
-    service = CatalogService(repository)
+    service = CatalogService(repository, InMemoryCommerceRepository(repository))
 
     async def run() -> str:
         await repository.update_currency("LKR", {"is_active": False})

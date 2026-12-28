@@ -21,7 +21,7 @@ import httpx
 from fastapi import UploadFile
 
 from app.core.errors import PayloadTooLargeError, UpstreamError
-from app.repositories.supabase import service_headers
+from app.repositories.postgrest import service_headers
 from app.schemas.catalog import UploadResult
 
 EXTENSIONS = {"image/png": "png", "image/webp": "webp", "image/jpeg": "jpg"}

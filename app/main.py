@@ -6,7 +6,7 @@ Description:
     `uv run uvicorn app.main:create_app --factory --reload --port 8000`.
     Configures CORS, request logging, security headers, error handlers,
     storefront cache refresh after admin changes, routers (documentation
-    page, public catalog, admin) and, for local development, the `/uploads`
+    page, public catalog, orders, admin) and, for local development, the `/uploads`
     static mount.
 
 Author: ChamathDilshanC
@@ -24,7 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
-from app.api.routes import admin, docs, public
+from app.api.routes import admin, commerce, docs, public
 from app.container import AppContainer, build_container
 from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
@@ -143,7 +143,9 @@ def create_app(
 
     app.include_router(docs.router)
     app.include_router(public.router)
+    app.include_router(commerce.public_router)
     app.include_router(admin.router)
+    app.include_router(commerce.router)
 
     if isinstance(container.storage, LocalImageStorage):
         container.storage.directory.mkdir(parents=True, exist_ok=True)

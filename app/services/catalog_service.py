@@ -11,15 +11,20 @@ Created: 2026-12-24
 Last Modified: 2026-12-28
 """
 
+import logging
 from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ValidationError
 
-from app.core.errors import ConflictError, NotFoundError, ValidationAppError
+from app.core.errors import ConflictError, NotFoundError, UpstreamError, ValidationAppError
 from app.repositories.base import CatalogRepository
+from app.repositories.commerce_base import CommerceRepository
 from app.schemas.catalog import (
     Catalog,
+    CatalogDrop,
+    CatalogLook,
+    CatalogProduct,
     Currency,
     CurrencyUpdate,
     ExchangeRates,
@@ -35,7 +40,11 @@ from app.schemas.catalog import (
     StoreSettings,
     StoreSettingsUpdate,
 )
+from app.schemas.commerce import MAX_LINE_QUANTITY, Drop
 from app.services.fx_rates import ExchangeRateSource
+from app.services.sizing import SIZE_GUIDE, check_sizes
+
+logger = logging.getLogger("auren.catalog")
 
 BASE_CURRENCY = "USD"
 
@@ -64,14 +73,20 @@ class CatalogService:
 
     Args:
         repository: The persistence backend.
+        commerce: Stock and drops, which decide what can be bought.
         rates: Optional live exchange-rate source; without one the stored rates
             are always used.
     """
 
     def __init__(
-        self, repository: CatalogRepository, *, rates: ExchangeRateSource | None = None
+        self,
+        repository: CatalogRepository,
+        commerce: CommerceRepository,
+        *,
+        rates: ExchangeRateSource | None = None,
     ) -> None:
         self._repo = repository
+        self._commerce = commerce
         self._rates = rates
 
     async def public_catalog(self) -> Catalog:
@@ -80,8 +95,9 @@ class CatalogService:
         Returns:
             Settings, active currencies (with live rates when enabled and
             available) and published looks containing only their published
-            products, all in display order. If the default currency is not
-            active, the settings name USD instead.
+            products, all in display order, with their available stock and
+            the drops that release them. If the default currency is not active,
+            the settings name USD instead.
         """
         settings = await self._repo.get_settings()
         currencies = [c for c in await self._repo.list_currencies() if c.is_active]
@@ -90,14 +106,58 @@ class CatalogService:
         )
         if settings.default_currency not in {c.code for c in currencies}:
             settings = settings.model_copy(update={"default_currency": BASE_CURRENCY})
+        stock, drops = await self._availability()
         looks = [
-            look.model_copy(update={"products": [p for p in look.products if p.is_published]})
+            CatalogLook(
+                **look.model_dump(exclude={"products"}),
+                products=[
+                    self._with_stock(product, stock)
+                    for product in look.products
+                    if product.is_published
+                ],
+            )
             for look in await self._repo.list_looks()
             if look.is_published
         ]
+        released = {product.drop_id for look in looks for product in look.products}
         return Catalog(
-            settings=settings, currencies=currencies, looks=looks, exchange_rates=exchange_rates
+            settings=settings,
+            currencies=currencies,
+            looks=looks,
+            drops=[
+                CatalogDrop.model_validate(drop.model_dump())
+                for drop in drops
+                if drop.id in released
+            ],
+            size_guide=SIZE_GUIDE,
+            exchange_rates=exchange_rates,
         )
+
+    async def _availability(self) -> tuple[dict[tuple[UUID, str], int] | None, list[Drop]]:
+        """Read stock and drops, without letting them take the storefront down.
+
+        Returns:
+            Units per product and size (None when they could not be read) and the
+            drops. Placing an order checks both again, so showing a product as
+            available when stock is unknown cannot oversell it.
+        """
+        try:
+            levels = await self._commerce.stock_levels()
+            drops = await self._commerce.list_drops()
+        except UpstreamError:
+            logger.warning("catalog served without stock and drops")
+            return None, []
+        return {(level.product_id, level.size): level.on_hand for level in levels}, drops
+
+    @staticmethod
+    def _with_stock(product: Product, stock: dict[tuple[UUID, str], int] | None) -> CatalogProduct:
+        available: dict[str, int] | None = None
+        if product.track_stock and stock is not None:
+            available = {
+                size: min(stock.get((product.id, size), 0), MAX_LINE_QUANTITY)
+                for size in product.sizes
+            }
+        return CatalogProduct(**product.model_dump(), stock=available)
 
     async def _with_live_rates(
         self, currencies: list[Currency], *, enabled: bool
@@ -203,7 +263,9 @@ class CatalogService:
 
         Raises:
             NotFoundError: If the look does not exist.
+            ValidationAppError: If a size does not belong to the category.
         """
+        body = body.model_copy(update={"sizes": check_sizes(body.category, body.sizes)})
         look = await self.get_look(look_id)
         position = _next_position([p.sort_order for p in look.products])
         return await self._repo.create_product(look_id, body, position)
@@ -213,7 +275,8 @@ class CatalogService:
 
         Raises:
             NotFoundError: If the product does not exist.
-            ValidationAppError: If the merged product is invalid.
+            ValidationAppError: If the merged product is invalid, or a size does
+                not belong to its category.
         """
         current = await self._repo.get_product(product_id)
         if current is None:
@@ -222,6 +285,11 @@ class CatalogService:
         if not changes:
             return current
         _validate_merged(ProductFields, current, changes)
+        if "category" in changes or "sizes" in changes:
+            # Only when they change: older products may still carry other labels.
+            changes["sizes"] = check_sizes(
+                changes.get("category", current.category), changes.get("sizes", current.sizes)
+            )
         updated = await self._repo.update_product(product_id, changes)
         if updated is None:
             raise NotFoundError("Product not found")
