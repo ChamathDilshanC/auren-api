@@ -52,6 +52,12 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     http_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
 
+    # Live exchange rates for the public catalog (app/services/fx_rates.py). The
+    # stored rates are the fallback whenever this is off or the source is down.
+    fx_rates_enabled: bool = True
+    fx_rates_ttl_seconds: int = Field(default=3600, ge=60, le=86_400)
+    fx_rates_timeout_seconds: float = Field(default=2.5, gt=0, le=10)
+
     @field_validator("supabase_url", "public_base_url")
     @classmethod
     def _strip_trailing_slash(cls, value: str | None) -> str | None:

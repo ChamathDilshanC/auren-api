@@ -3,12 +3,13 @@ Module: container.py
 
 Description:
     Composition root: builds the repository, image storage, token verifier and
-    catalog service for the configured backend. Tests build containers with
-    injected transports and key sources instead of patching globals.
+    catalog service (with its live exchange-rate source) for the configured
+    backend. Tests build containers with injected transports and key sources
+    instead of patching globals.
 
 Author: ChamathDilshanC
 Created: 2026-12-24
-Last Modified: 2026-12-24
+Last Modified: 2026-12-28
 """
 
 from collections.abc import Callable
@@ -22,6 +23,7 @@ from app.repositories.base import CatalogRepository
 from app.repositories.memory import InMemoryCatalogRepository, load_seed
 from app.repositories.supabase import SupabaseCatalogRepository
 from app.services.catalog_service import CatalogService
+from app.services.fx_rates import ExchangeRateSource, LiveExchangeRates
 from app.storage.images import ImageStorage, LocalImageStorage, SupabaseImageStorage
 
 
@@ -34,11 +36,14 @@ class AppContainer:
     storage: ImageStorage
     verifier: TokenVerifier
     catalog: CatalogService
+    rates: ExchangeRateSource | None = None
 
     async def aclose(self) -> None:
         """Close network clients owned by the container."""
         await self.repository.aclose()
         await self.storage.aclose()
+        if self.rates is not None:
+            await self.rates.aclose()
 
 
 def build_container(
@@ -46,6 +51,7 @@ def build_container(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
     key_source_factory: Callable[[str], SigningKeySource] | None = None,
+    fx_transport: httpx.AsyncBaseTransport | None = None,
 ) -> AppContainer:
     """Wire dependencies for the configured data backend.
 
@@ -53,6 +59,7 @@ def build_container(
         settings: Validated settings.
         transport: Optional httpx transport for Supabase calls (tests).
         key_source_factory: Optional JWKS key-source factory (tests).
+        fx_transport: Optional httpx transport for the live-rate sources (tests).
 
     Returns:
         A ready container.
@@ -92,10 +99,20 @@ def build_container(
         jwks_url=settings.jwks_url,
         key_source_factory=key_source_factory,
     )
+    rates = (
+        LiveExchangeRates(
+            ttl_seconds=settings.fx_rates_ttl_seconds,
+            timeout_seconds=settings.fx_rates_timeout_seconds,
+            transport=fx_transport,
+        )
+        if settings.fx_rates_enabled
+        else None
+    )
     return AppContainer(
         settings=settings,
         repository=repository,
         storage=storage,
         verifier=verifier,
-        catalog=CatalogService(repository),
+        catalog=CatalogService(repository, rates=rates),
+        rates=rates,
     )

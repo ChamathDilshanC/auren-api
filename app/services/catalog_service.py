@@ -4,11 +4,11 @@ Module: catalog_service.py
 Description:
     Business rules for the public catalog and every admin write: publication
     filtering, ordering, slug uniqueness, patch-then-validate merging, reorder
-    integrity and base-currency protection.
+    integrity, base- and default-currency protection and live exchange rates.
 
 Author: ChamathDilshanC
 Created: 2026-12-24
-Last Modified: 2026-12-24
+Last Modified: 2026-12-28
 """
 
 from typing import Any
@@ -22,6 +22,7 @@ from app.schemas.catalog import (
     Catalog,
     Currency,
     CurrencyUpdate,
+    ExchangeRates,
     Look,
     LookCreate,
     LookFields,
@@ -34,6 +35,7 @@ from app.schemas.catalog import (
     StoreSettings,
     StoreSettingsUpdate,
 )
+from app.services.fx_rates import ExchangeRateSource
 
 BASE_CURRENCY = "USD"
 
@@ -62,26 +64,62 @@ class CatalogService:
 
     Args:
         repository: The persistence backend.
+        rates: Optional live exchange-rate source; without one the stored rates
+            are always used.
     """
 
-    def __init__(self, repository: CatalogRepository) -> None:
+    def __init__(
+        self, repository: CatalogRepository, *, rates: ExchangeRateSource | None = None
+    ) -> None:
         self._repo = repository
+        self._rates = rates
 
     async def public_catalog(self) -> Catalog:
         """Build the storefront catalog.
 
         Returns:
-            Settings, active currencies and published looks containing only their
-            published products, all in display order.
+            Settings, active currencies (with live rates when enabled and
+            available) and published looks containing only their published
+            products, all in display order. If the default currency is not
+            active, the settings name USD instead.
         """
         settings = await self._repo.get_settings()
         currencies = [c for c in await self._repo.list_currencies() if c.is_active]
+        currencies, exchange_rates = await self._with_live_rates(
+            currencies, enabled=settings.live_exchange_rates
+        )
+        if settings.default_currency not in {c.code for c in currencies}:
+            settings = settings.model_copy(update={"default_currency": BASE_CURRENCY})
         looks = [
             look.model_copy(update={"products": [p for p in look.products if p.is_published]})
             for look in await self._repo.list_looks()
             if look.is_published
         ]
-        return Catalog(settings=settings, currencies=currencies, looks=looks)
+        return Catalog(
+            settings=settings, currencies=currencies, looks=looks, exchange_rates=exchange_rates
+        )
+
+    async def _with_live_rates(
+        self, currencies: list[Currency], *, enabled: bool
+    ) -> tuple[list[Currency], ExchangeRates]:
+        """Replace stored rates with live ones where the provider has them.
+
+        The stored rate stays the fallback: for USD (always 1), for currencies the
+        provider does not publish, and whenever live rates are off or unavailable.
+        """
+        stored = ExchangeRates(source="stored")
+        if self._rates is None or not enabled:
+            return currencies, stored
+        live = await self._rates.latest()
+        if live is None:
+            return currencies, stored
+        updated = [
+            currency.model_copy(update={"rate": live.rates[currency.code]})
+            if currency.code != BASE_CURRENCY and currency.code in live.rates
+            else currency
+            for currency in currencies
+        ]
+        return updated, ExchangeRates(source="live", as_of=live.as_of)
 
     async def list_looks(self) -> list[Look]:
         """Return every look, including unpublished ones (admin view)."""
@@ -206,11 +244,13 @@ class CatalogService:
         """Update a currency's symbol, rate, decimals, position or active flag.
 
         USD is the base of every stored price, so its rate must stay 1 and it must
-        stay active; otherwise every converted price would silently be wrong.
+        stay active; otherwise every converted price would silently be wrong. The
+        store's default currency must also stay active.
 
         Raises:
             NotFoundError: If the currency does not exist.
-            ValidationAppError: If the update would break the base currency.
+            ValidationAppError: If the update would break the base currency or
+                deactivate the default currency.
         """
         code = code.upper()
         changes = body.model_dump(mode="json", exclude_unset=True)
@@ -220,6 +260,12 @@ class CatalogService:
             raise ValidationAppError(
                 "USD is the base currency: its rate must be 1 and it stays active"
             )
+        if changes.get("is_active") is False:
+            settings = await self._repo.get_settings()
+            if settings.default_currency == code:
+                raise ValidationAppError(
+                    f"{code} is the default currency: choose another default first"
+                )
         if not changes:
             for currency in await self._repo.list_currencies():
                 if currency.code == code:
@@ -235,8 +281,20 @@ class CatalogService:
         return await self._repo.get_settings()
 
     async def update_settings(self, body: StoreSettingsUpdate) -> StoreSettings:
-        """Apply a partial update to the store settings."""
+        """Apply a partial update to the store settings.
+
+        Raises:
+            ValidationAppError: If a field is explicitly null, or the default
+                currency is not an existing, active currency.
+        """
         changes = body.model_dump(mode="json", exclude_unset=True)
         if not changes:
             return await self._repo.get_settings()
+        if any(value is None for value in changes.values()):
+            # Every settings column is NOT NULL; reject instead of failing upstream.
+            raise ValidationAppError("Settings fields cannot be null")
+        if "default_currency" in changes:
+            active = {c.code for c in await self._repo.list_currencies() if c.is_active}
+            if changes["default_currency"] not in active:
+                raise ValidationAppError("default_currency must name an active currency")
         return await self._repo.update_settings(changes)

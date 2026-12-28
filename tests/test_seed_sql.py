@@ -6,7 +6,7 @@ Description:
 
 Author: ChamathDilshanC
 Created: 2026-12-24
-Last Modified: 2026-12-24
+Last Modified: 2026-12-28
 """
 
 import pytest
@@ -29,6 +29,15 @@ def test_render_contains_every_row() -> None:
     sql = render(load_seed())
     assert sql.count("insert into public.looks") == 5
     assert sql.count("insert into public.products") == 12
-    assert sql.count("insert into public.currencies") == 4
+    assert sql.count("insert into public.currencies") == 5
     assert sql.count("insert into public.store_settings") == 1
     assert sql.strip().endswith("commit;")
+
+
+def test_currencies_are_inserted_before_settings() -> None:
+    # store_settings.default_currency references currencies(code).
+    sql = render(load_seed())
+    assert sql.index("insert into public.currencies") < sql.index(
+        "insert into public.store_settings"
+    )
+    assert "'LKR'" in sql

@@ -15,6 +15,8 @@ Part of the [AUREN platform](https://github.com/ChamathDilshanC/auren) (mounted 
 | `GET /health`, `GET /v1/catalog` (published content only, cache headers) | Implemented · Verified (pytest) |
 | Public documentation page at `/` (hash-based CSP, public contract only) | Implemented · Verified (pytest + browser) |
 | Admin CRUD for looks and products, reorder, currencies, settings | Implemented · Verified (pytest) |
+| Default display currency (`settings.default_currency`, seeded as LKR) that must stay active | Implemented · Verified (pytest) |
+| Live daily exchange rates in the public catalog, stored rates as fallback | Implemented · Verified (pytest + live source smoke test) |
 | Supabase JWT verification (HS256 secret or JWKS/ES256) + `app_metadata.role = admin` | Implemented · Verified (pytest) |
 | Image uploads (PNG/WebP/JPEG by magic bytes, size limit) to Supabase Storage or local dir | Implemented · Verified (pytest) |
 | In-memory backend (seeded) and Supabase PostgREST backend | Implemented · Verified (pytest + mock transport) |
@@ -63,6 +65,31 @@ startup (`app/core/config.py`): the Supabase backend requires URL + service key,
 `APP_ENV=production` refuses the in-memory backend and any `CORS_ORIGINS` entry that is not
 an explicit `https://` origin (no `*`). Set `CORS_ORIGINS` to the storefront and admin
 domains only.
+
+## Exchange rates
+
+Prices are stored in USD. Each currency row stores a USD rate, which the admin edits. When
+`FX_RATES_ENABLED=true` (the default) and the store setting `live_exchange_rates` is on,
+`GET /v1/catalog` replaces those stored rates with **live daily rates**
+(`app/services/fx_rates.py`):
+
+- **Source:** the free, keyless [fawazahmed0 exchange-api](https://github.com/fawazahmed0/exchange-api)
+  (`@fawazahmed0/currency-api` on jsDelivr, with its Cloudflare Pages mirror as fallback).
+  It covers LKR, unlike ECB-based APIs such as Frankfurter, and publishes once a day, so
+  rates are daily, not tick-by-tick. The source URLs are fixed in code, not configurable.
+- **Caching:** a good snapshot is reused for `FX_RATES_TTL_SECONDS` (default 1 h). A failed
+  refresh is retried after 5 minutes. Meanwhile the last good snapshot keeps being served,
+  or the stored rates if there is none. Each source request times out after
+  `FX_RATES_TIMEOUT_SECONDS` (default 2.5 s).
+- **Validation:** only three-letter codes with finite rates in `(0, 1 000 000]` are used,
+  rounded to six decimals like the `numeric(14,6)` column. USD always stays `1`, and a
+  currency the feed does not publish keeps its stored rate.
+- **Visibility:** the catalog's `exchange_rates` object reports `source` (`live` or
+  `stored`) and `as_of` (the feed's date). Admin endpoints always return the stored rates.
+
+`settings.default_currency` is the currency a first-time shopper sees. It must name an
+active currency, and the default currency cannot be deactivated. If a direct database edit
+deactivates it anyway, the catalog reports `USD`.
 
 ## Documentation page
 
@@ -115,8 +142,9 @@ CI (`.github/workflows/ci.yml`) runs the same four steps on every PR and push to
 ## Seed data
 
 `app/data/seed_catalog.json` is the single source of truth for the five reference looks,
-twelve products, four currencies and default settings. It seeds the memory backend
-directly and generates the database seed:
+twelve products, five currencies (LKR, the default, plus USD, EUR, GBP and JPY) and default
+settings. It seeds the memory backend directly and generates the database seed, which inserts
+currencies before settings because `store_settings.default_currency` references them:
 
 ```bash
 uv run python -m scripts.generate_seed_sql > ../../supabase/seed.sql   # from services/api in the parent checkout
@@ -133,7 +161,7 @@ app/
 ├── api/routes/             docs.py (page at /) · public.py (health, catalog) · admin.py
 ├── core/                   config · errors (envelope) · logging · security (JWT)
 ├── schemas/catalog.py      Pydantic models
-├── services/               catalog_service.py (business rules)
+├── services/               catalog_service.py (business rules) · fx_rates.py (live rates)
 ├── repositories/           base (Protocol) · memory · supabase (PostgREST)
 ├── storage/images.py       upload validation + local / Supabase storage
 ├── web/                    docs.html (documentation page) · docs_page.py (render + CSP)

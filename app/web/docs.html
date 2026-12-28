@@ -249,6 +249,7 @@ footer.page { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--b
       <li><a href="#model-catalog">Catalog</a></li>
       <li><a href="#model-settings">StoreSettings</a></li>
       <li><a href="#model-currency">Currency</a></li>
+      <li><a href="#model-exchange-rates">ExchangeRates</a></li>
       <li><a href="#model-look">Look</a></li>
       <li><a href="#model-product">Product</a></li>
     </ul>
@@ -334,6 +335,7 @@ catalog = response.json()</code></pre>
 
     <h2 id="caching">Caching and freshness<a class="anchor" href="#caching" aria-label="Link to Caching and freshness">#</a></h2>
     <p><code>GET /v1/catalog</code> answers with <code>Cache-Control: public, max-age=15, s-maxage=30</code>. Browsers may reuse a response for 15 seconds and shared caches for 30. Changes made in the admin panel usually reach every client within a minute.</p>
+    <p>Exchange rates are refreshed from a live daily feed at most once an hour. The feed itself publishes once a day, so treat rates as daily reference rates, not market quotes.</p>
     <p>Poll no more often than every 30 seconds. Private endpoints are never cached (<code>no-store</code>).</p>
 
     <h2 id="cors">Browser access (CORS)<a class="anchor" href="#cors" aria-label="Link to Browser access (CORS)">#</a></h2>
@@ -370,12 +372,15 @@ catalog = response.json()</code></pre>
     <span class="tok-s">"store_name"</span>: <span class="tok-s">"AUREN"</span>,
     <span class="tok-s">"free_shipping_threshold_usd"</span>: <span class="tok-n">500.0</span>,
     <span class="tok-s">"shipping_fee_usd"</span>: <span class="tok-n">25.0</span>,
-    <span class="tok-s">"shipping_note"</span>: <span class="tok-s">"Express shipping in 2–4 business days, tracked and insured. Free returns within 30 days…"</span>
+    <span class="tok-s">"shipping_note"</span>: <span class="tok-s">"Express shipping in 2–4 business days, tracked and insured. Free returns within 30 days…"</span>,
+    <span class="tok-s">"default_currency"</span>: <span class="tok-s">"LKR"</span>,
+    <span class="tok-s">"live_exchange_rates"</span>: <span class="tok-k">true</span>
   },
   <span class="tok-s">"currencies"</span>: [
-    { <span class="tok-s">"code"</span>: <span class="tok-s">"USD"</span>, <span class="tok-s">"symbol"</span>: <span class="tok-s">"$"</span>, <span class="tok-s">"rate"</span>: <span class="tok-n">1.0</span>, <span class="tok-s">"decimals"</span>: <span class="tok-n">2</span>, <span class="tok-s">"sort_order"</span>: <span class="tok-n">1</span>, <span class="tok-s">"is_active"</span>: <span class="tok-k">true</span> },
-    { <span class="tok-s">"code"</span>: <span class="tok-s">"EUR"</span>, <span class="tok-s">"symbol"</span>: <span class="tok-s">"€"</span>, <span class="tok-s">"rate"</span>: <span class="tok-n">0.92</span>, <span class="tok-s">"decimals"</span>: <span class="tok-n">2</span>, <span class="tok-s">"sort_order"</span>: <span class="tok-n">2</span>, <span class="tok-s">"is_active"</span>: <span class="tok-k">true</span> }
+    { <span class="tok-s">"code"</span>: <span class="tok-s">"LKR"</span>, <span class="tok-s">"symbol"</span>: <span class="tok-s">"Rs"</span>, <span class="tok-s">"rate"</span>: <span class="tok-n">332.953956</span>, <span class="tok-s">"decimals"</span>: <span class="tok-n">2</span>, <span class="tok-s">"sort_order"</span>: <span class="tok-n">0</span>, <span class="tok-s">"is_active"</span>: <span class="tok-k">true</span> },
+    { <span class="tok-s">"code"</span>: <span class="tok-s">"USD"</span>, <span class="tok-s">"symbol"</span>: <span class="tok-s">"$"</span>, <span class="tok-s">"rate"</span>: <span class="tok-n">1.0</span>, <span class="tok-s">"decimals"</span>: <span class="tok-n">2</span>, <span class="tok-s">"sort_order"</span>: <span class="tok-n">1</span>, <span class="tok-s">"is_active"</span>: <span class="tok-k">true</span> }
   ],
+  <span class="tok-s">"exchange_rates"</span>: { <span class="tok-s">"source"</span>: <span class="tok-s">"live"</span>, <span class="tok-s">"as_of"</span>: <span class="tok-s">"2026-12-27"</span> },
   <span class="tok-s">"looks"</span>: [
     {
       <span class="tok-s">"id"</span>: <span class="tok-s">"ed009c46-3db2-44c8-8d6b-b772e4f2050e"</span>,
@@ -427,6 +432,7 @@ catalog = response.json()</code></pre>
         <tr><td><code>settings</code></td><td><span class="type">StoreSettings</span></td><td>Store-wide settings.</td></tr>
         <tr><td><code>currencies</code></td><td><span class="type">Currency[]</span></td><td>Active currencies in display order. USD is always present.</td></tr>
         <tr><td><code>looks</code></td><td><span class="type">Look[]</span></td><td>Published looks in slide order.</td></tr>
+        <tr><td><code>exchange_rates</code></td><td><span class="type"><a href="#model-exchange-rates">ExchangeRates</a></span></td><td>Where the currency rates came from.</td></tr>
       </tbody>
     </table></div>
 
@@ -438,6 +444,8 @@ catalog = response.json()</code></pre>
         <tr><td><code>free_shipping_threshold_usd</code></td><td><span class="type">number</span></td><td>Bag subtotal (USD) from which shipping is free.</td></tr>
         <tr><td><code>shipping_fee_usd</code></td><td><span class="type">number</span></td><td>Shipping fee (USD) below the threshold.</td></tr>
         <tr><td><code>shipping_note</code></td><td><span class="type">string</span></td><td>Delivery and returns text, up to 800 characters.</td></tr>
+        <tr><td><code>default_currency</code></td><td><span class="type">string</span></td><td>Code of the currency to show a first-time shopper. Always one of the listed currencies.</td></tr>
+        <tr><td><code>live_exchange_rates</code></td><td><span class="type">boolean</span></td><td>Whether the store uses live daily rates. When <code>false</code>, every rate is the one set by the store.</td></tr>
       </tbody>
     </table></div>
 
@@ -447,10 +455,19 @@ catalog = response.json()</code></pre>
       <tbody>
         <tr><td><code>code</code></td><td><span class="type">string</span></td><td>ISO 4217 code, three capital letters, for example <code>"EUR"</code>.</td></tr>
         <tr><td><code>symbol</code></td><td><span class="type">string</span></td><td>Symbol to show, 1–4 characters.</td></tr>
-        <tr><td><code>rate</code></td><td><span class="type">number</span></td><td>Units of this currency per 1 USD. USD is always <code>1</code>.</td></tr>
+        <tr><td><code>rate</code></td><td><span class="type">number</span></td><td>Units of this currency per 1 USD, up to six decimals. USD is always <code>1</code>.</td></tr>
         <tr><td><code>decimals</code></td><td><span class="type">integer</span></td><td>Decimal places to display, 0–4.</td></tr>
         <tr><td><code>sort_order</code></td><td><span class="type">integer</span></td><td>Position in the currency picker.</td></tr>
         <tr><td><code>is_active</code></td><td><span class="type">boolean</span></td><td>Always <code>true</code> in the public catalog.</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3 id="model-exchange-rates">ExchangeRates<a class="anchor" href="#model-exchange-rates" aria-label="Link to ExchangeRates model">#</a></h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+      <tbody>
+        <tr><td><code>source</code></td><td><span class="type">"live" | "stored"</span></td><td><code>live</code>: rates come from a live daily feed (a currency the feed does not publish keeps the store's rate). <code>stored</code>: every rate is the one set by the store.</td></tr>
+        <tr><td><code>as_of</code></td><td><span class="type">string | null</span></td><td>Publication date of the live rates (<code>YYYY-MM-DD</code>); <code>null</code> for stored rates.</td></tr>
       </tbody>
     </table></div>
 
@@ -504,7 +521,7 @@ catalog = response.json()</code></pre>
 
 formatPrice(<span class="tok-n">1240</span>, { symbol: <span class="tok-s">"€"</span>, rate: <span class="tok-n">0.92</span>, decimals: <span class="tok-n">2</span> }); <span class="tok-c">// "€1140.80"</span></code></pre>
     </div>
-    <p>Apply the free-shipping threshold and the shipping fee to the USD subtotal, then convert the totals the same way.</p>
+    <p>Apply the free-shipping threshold and the shipping fee to the USD subtotal, then convert the totals the same way. Start in <code>settings.default_currency</code> unless the shopper has picked another currency.</p>
 
     <h2 id="admin">Admin endpoints<a class="anchor" href="#admin" aria-label="Link to Admin endpoints">#</a></h2>
     <p>Everything under <code>/v1/admin</code> powers the AUREN admin panel, where operators edit looks, garments, hotspots, prices, currencies and settings. These endpoints are not part of the public API and are not documented here.</p>
