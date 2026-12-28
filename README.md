@@ -60,6 +60,22 @@ All variables are documented in [`.env.example`](.env.example). Settings are val
 startup (`app/core/config.py`): the Supabase backend requires URL + service key, and
 `APP_ENV=production` refuses the in-memory backend.
 
+## Deploying on Vercel
+
+Vercel's Python runtime imports a module-level ASGI object, so it cannot call the
+`create_app` factory itself. `app/asgi.py` builds the app once (`app = create_app()`), and
+`pyproject.toml` points Vercel at it:
+
+```toml
+[tool.vercel]
+entrypoint = "app.asgi:app"
+```
+
+`tests/test_asgi.py` fails if that setting stops resolving to a FastAPI app. Set the same
+variables as `.env.example` in the Vercel project, with `APP_ENV=production`,
+`DATA_BACKEND=supabase` and the secret key stored as a secret value. Vercel rejects request
+bodies over 4.5 MB, so keep `MAX_UPLOAD_BYTES` at or below `4194304` there.
+
 ## Quality gates
 
 ```bash
@@ -86,6 +102,7 @@ uv run python -m scripts.generate_seed_sql > ../../supabase/seed.sql   # from se
 ```text
 app/
 ├── main.py                 app factory, middleware, routers
+├── asgi.py                 module-level app for Vercel (`[tool.vercel] entrypoint`)
 ├── container.py            dependency wiring per backend
 ├── api/deps.py             container access, require_admin
 ├── api/routes/             public.py (health, catalog) · admin.py
