@@ -22,6 +22,8 @@ AppEnv = Literal["development", "test", "production"]
 DataBackend = Literal["memory", "supabase"]
 
 DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+# A guessable secret would let anyone flush the storefront cache on demand.
+MIN_REVALIDATE_SECRET_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -58,6 +60,21 @@ class Settings(BaseSettings):
     fx_rates_ttl_seconds: int = Field(default=3600, ge=60, le=86_400)
     fx_rates_timeout_seconds: float = Field(default=2.5, gt=0, le=10)
 
+    # On-demand storefront refresh (app/services/storefront_cache.py): after each
+    # successful admin change the API asks the storefront to drop its cached catalog.
+    # Set both or neither; the secret must match the storefront's REVALIDATE_SECRET.
+    storefront_revalidate_url: str | None = None
+    storefront_revalidate_secret: SecretStr | None = None
+    storefront_revalidate_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
+
+    @field_validator("storefront_revalidate_url", "storefront_revalidate_secret", mode="before")
+    @classmethod
+    def _blank_as_unset(cls, value: object) -> object:
+        # An empty variable (as in .env.example) means "off", not an invalid value.
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
     @field_validator("supabase_url", "public_base_url")
     @classmethod
     def _strip_trailing_slash(cls, value: str | None) -> str | None:
@@ -78,7 +95,28 @@ class Settings(BaseSettings):
         ):
             # Browsers may call the API only from the store's own HTTPS sites.
             raise ValueError("APP_ENV=production allows only explicit https:// CORS_ORIGINS")
+        self._check_storefront_revalidation()
         return self
+
+    def _check_storefront_revalidation(self) -> None:
+        url = self.storefront_revalidate_url
+        secret = self.storefront_revalidate_secret
+        if (url is None) != (secret is None):
+            raise ValueError(
+                "Set both STOREFRONT_REVALIDATE_URL and STOREFRONT_REVALIDATE_SECRET, or neither"
+            )
+        if url is None or secret is None:
+            return
+        if not url.startswith(("https://", "http://")):
+            raise ValueError("STOREFRONT_REVALIDATE_URL must be an http(s) URL")
+        if self.app_env == "production" and not url.startswith("https://"):
+            # The secret travels in a header, so production sends it over TLS only.
+            raise ValueError("APP_ENV=production requires an https:// STOREFRONT_REVALIDATE_URL")
+        if len(secret.get_secret_value()) < MIN_REVALIDATE_SECRET_LENGTH:
+            raise ValueError(
+                "STOREFRONT_REVALIDATE_SECRET must be at least "
+                f"{MIN_REVALIDATE_SECRET_LENGTH} characters"
+            )
 
     @property
     def cors_origin_list(self) -> list[str]:

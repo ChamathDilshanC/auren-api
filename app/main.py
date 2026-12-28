@@ -5,8 +5,9 @@ Description:
     Application factory. Run with
     `uv run uvicorn app.main:create_app --factory --reload --port 8000`.
     Configures CORS, request logging, security headers, error handlers,
-    routers (documentation page, public catalog, admin) and, for local
-    development, the `/uploads` static mount.
+    storefront cache refresh after admin changes, routers (documentation
+    page, public catalog, admin) and, for local development, the `/uploads`
+    static mount.
 
 Author: ChamathDilshanC
 Created: 2026-12-24
@@ -31,6 +32,45 @@ from app.core.logging import configure_logging
 from app.storage.images import LocalImageStorage
 
 logger = logging.getLogger("auren.http")
+
+# Admin requests that change what the public catalog shows. Uploads only store an
+# image; the look that uses it changes through a PATCH, which does refresh.
+_CATALOG_WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_ADMIN_PREFIX = "/v1/admin/"
+_NON_CATALOG_WRITES = frozenset({"/v1/admin/uploads"})
+
+
+def changes_catalog(method: str, path: str, status_code: int) -> bool:
+    """Whether a finished request changed data the storefront shows.
+
+    Args:
+        method: The HTTP method.
+        path: The request path.
+        status_code: The response status.
+
+    Returns:
+        True for a successful admin write other than an image upload.
+    """
+    return (
+        method in _CATALOG_WRITE_METHODS
+        and path.startswith(_ADMIN_PREFIX)
+        and path not in _NON_CATALOG_WRITES
+        and 200 <= status_code < 300
+    )
+
+
+async def _refresh_storefront(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    response = await call_next(request)
+    storefront = request.app.state.container.storefront
+    if storefront is not None and changes_catalog(
+        request.method, request.url.path, response.status_code
+    ):
+        # Awaited before responding: serverless platforms may stop work that runs after
+        # the response, and the call is bounded by its own short timeout.
+        await storefront.revalidate()
+    return response
 
 
 async def _log_and_harden(
@@ -97,6 +137,7 @@ def create_app(
         allow_headers=["Authorization", "Content-Type"],
         max_age=600,
     )
+    app.middleware("http")(_refresh_storefront)
     app.middleware("http")(_log_and_harden)
     register_error_handlers(app)
 

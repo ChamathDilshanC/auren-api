@@ -6,7 +6,7 @@ Description:
 
 Author: ChamathDilshanC
 Created: 2026-12-24
-Last Modified: 2026-12-24
+Last Modified: 2026-12-28
 """
 
 from fastapi import APIRouter, Response
@@ -15,8 +15,10 @@ from app import __version__
 from app.api.deps import CatalogServiceDep, SettingsDep
 from app.schemas.catalog import Catalog, Health
 
-# Short shared-cache lifetime: storefront ISR revalidates every 30 s anyway.
-CATALOG_CACHE_CONTROL = "public, max-age=15, s-maxage=30"
+# No CDN copy: the storefront keeps its own cache, refreshed on every admin change
+# (app/services/storefront_cache.py), and must read the current catalog when it does.
+# A shared cache here would hand it the version from before the change.
+CATALOG_CACHE_CONTROL = "public, max-age=0, must-revalidate"
 
 router = APIRouter()
 

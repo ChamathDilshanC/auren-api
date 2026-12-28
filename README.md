@@ -12,7 +12,8 @@ Part of the [AUREN platform](https://github.com/ChamathDilshanC/auren) (mounted 
 
 | Capability | Status |
 |---|---|
-| `GET /health`, `GET /v1/catalog` (published content only, cache headers) | Implemented · Verified (pytest) |
+| `GET /health`, `GET /v1/catalog` (published content only, no CDN copy: `max-age=0, must-revalidate`) | Implemented · Verified (pytest) |
+| On-demand storefront refresh after every successful admin change (`STOREFRONT_REVALIDATE_*`) | Implemented · Verified (pytest + local end-to-end) |
 | Public documentation page at `/` (hash-based CSP, public contract only) | Implemented · Verified (pytest + browser) |
 | Admin CRUD for looks and products, reorder, currencies, settings | Implemented · Verified (pytest) |
 | Default display currency (`settings.default_currency`, seeded as LKR) that must stay active | Implemented · Verified (pytest) |
@@ -86,6 +87,30 @@ Prices are stored in USD. Each currency row stores a USD rate, which the admin e
   currency the feed does not publish keeps its stored rate.
 - **Visibility:** the catalog's `exchange_rates` object reports `source` (`live` or
   `stored`) and `as_of` (the feed's date). Admin endpoints always return the stored rates.
+
+## Storefront refresh
+
+The storefront keeps the catalog in its own cache. So that admin changes show on the next
+page load instead of after a refresh window, the API calls the storefront after every
+successful admin write (`app/services/storefront_cache.py`, middleware in `app/main.py`):
+
+- **When:** a 2xx `POST`, `PUT`, `PATCH` or `DELETE` under `/v1/admin/`, except
+  `/v1/admin/uploads` (an upload only stores an image). Reads, failed writes and
+  unauthenticated calls never trigger it.
+- **How:** `POST STOREFRONT_REVALIDATE_URL` with `Authorization: Bearer
+  STOREFRONT_REVALIDATE_SECRET`. The secret must match the storefront's `REVALIDATE_SECRET`
+  and be at least 32 characters; production requires an `https://` URL. Set both variables
+  or neither (blank means off).
+- **Failure:** the call is awaited, bounded by `STOREFRONT_REVALIDATE_TIMEOUT_SECONDS`
+  (default 3 s), and never fails the admin change. A failure is logged without the secret,
+  and the storefront's time-based refresh still applies.
+- **No CDN copy:** `GET /v1/catalog` sends `Cache-Control: public, max-age=0,
+  must-revalidate`, so the refreshed storefront reads the current catalog rather than a
+  copy cached at the edge from before the change.
+
+Verified on 2026-12-28 against the local stack and a production build of the storefront:
+a `PATCH /v1/admin/looks/{id}` (66 ms including the refresh call) showed on the very next
+storefront request, and so did changing it back.
 
 `settings.default_currency` is the currency a first-time shopper sees. It must name an
 active currency, and the default currency cannot be deactivated. If a direct database edit
