@@ -7,7 +7,7 @@ Description:
 
 Author: ChamathDilshanC
 Created: 2026-12-24
-Last Modified: 2026-12-24
+Last Modified: 2026-12-28
 """
 
 from fastapi.testclient import TestClient
@@ -25,8 +25,9 @@ def test_catalog_returns_seed_in_order(client: TestClient) -> None:
     slugs = [look["slug"] for look in body["looks"]]
     assert slugs == ["asker-koda", "vesper-rune", "morrow-tekton", "lumen-aiso", "nord-hale"]
     assert sum(len(look["products"]) for look in body["looks"]) == 12
-    assert [c["code"] for c in body["currencies"]] == ["USD", "EUR", "GBP", "JPY"]
+    assert [c["code"] for c in body["currencies"]] == ["LKR", "USD", "EUR", "GBP", "JPY"]
     assert body["settings"]["store_name"] == "AUREN"
+    assert body["settings"]["default_currency"] == "LKR"
 
 
 def test_catalog_first_look_matches_specification(client: TestClient) -> None:

@@ -9,7 +9,7 @@ Description:
 
 Author: ChamathDilshanC
 Created: 2026-12-24
-Last Modified: 2026-12-24
+Last Modified: 2026-12-28
 """
 
 from decimal import ROUND_HALF_UP, Decimal
@@ -207,7 +207,13 @@ class CurrencyUpdate(BaseModel):
 
 
 class StoreSettings(BaseModel):
-    """Store-wide settings shown on the storefront."""
+    """Store-wide settings shown on the storefront.
+
+    `default_currency` is the currency a first-time shopper sees; it always names
+    an active currency. `live_exchange_rates` lets the storefront use the daily
+    live rates instead of the stored ones. Both default for rows written before
+    the columns existed.
+    """
 
     store_name: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)
@@ -215,6 +221,8 @@ class StoreSettings(BaseModel):
     free_shipping_threshold_usd: Money
     shipping_fee_usd: Money
     shipping_note: LongText = ""
+    default_currency: CurrencyCode = "USD"
+    live_exchange_rates: bool = True
 
 
 class StoreSettingsUpdate(BaseModel):
@@ -228,6 +236,20 @@ class StoreSettingsUpdate(BaseModel):
     free_shipping_threshold_usd: Money | None = None
     shipping_fee_usd: Money | None = None
     shipping_note: LongText | None = None
+    default_currency: CurrencyCode | None = None
+    live_exchange_rates: bool | None = None
+
+
+class ExchangeRates(BaseModel):
+    """Where the catalog's currency rates came from.
+
+    `live` means the daily live rates replaced the stored rate of every active
+    currency the provider publishes (any other currency keeps its stored rate);
+    `stored` means only the stored rates were used.
+    """
+
+    source: Literal["live", "stored"]
+    as_of: str | None = Field(default=None, description="Live rates' publication date")
 
 
 class Catalog(BaseModel):
@@ -236,6 +258,7 @@ class Catalog(BaseModel):
     settings: StoreSettings
     currencies: list[Currency]
     looks: list[Look]
+    exchange_rates: ExchangeRates = Field(default_factory=lambda: ExchangeRates(source="stored"))
 
 
 class UploadResult(BaseModel):

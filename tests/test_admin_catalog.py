@@ -2,18 +2,22 @@
 Module: test_admin_catalog.py
 
 Description:
-    Admin CRUD for looks and products, reordering, currencies and settings,
-    including validation and conflict failure paths.
+    Admin CRUD for looks and products, reordering, currencies and settings
+    (including the default currency), with validation and conflict failure paths.
 
 Author: ChamathDilshanC
 Created: 2026-12-24
-Last Modified: 2026-12-24
+Last Modified: 2026-12-28
 """
 
+import asyncio
 from typing import Any
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+
+from app.repositories.memory import InMemoryCatalogRepository, load_seed
+from app.services.catalog_service import CatalogService
 
 NEW_LOOK: dict[str, Any] = {
     "slug": "halo-strand",
@@ -224,6 +228,56 @@ def test_settings_update(client: TestClient, admin_headers: dict[str, str]) -> N
     )
     blank = client.patch("/v1/admin/settings", json={"store_name": "  "}, headers=admin_headers)
     assert blank.status_code == 422
+
+
+def test_settings_reject_explicit_nulls(client: TestClient, admin_headers: dict[str, str]) -> None:
+    for field in ("store_name", "default_currency", "live_exchange_rates"):
+        response = client.patch("/v1/admin/settings", json={field: None}, headers=admin_headers)
+        assert response.status_code == 422, field
+    assert client.get("/v1/catalog").json()["settings"]["store_name"] == "AUREN"
+
+
+def test_default_currency_must_be_active(client: TestClient, admin_headers: dict[str, str]) -> None:
+    def set_default(code: str) -> int:
+        response = client.patch(
+            "/v1/admin/settings", json={"default_currency": code}, headers=admin_headers
+        )
+        return int(response.status_code)
+
+    assert set_default("XYZ") == 422
+    assert set_default("eur") == 422  # codes are upper-case ISO 4217
+    client.put("/v1/admin/currencies/JPY", json={"is_active": False}, headers=admin_headers)
+    assert set_default("JPY") == 422
+    assert set_default("EUR") == 200
+    assert client.get("/v1/catalog").json()["settings"]["default_currency"] == "EUR"
+
+
+def test_default_currency_cannot_be_deactivated(
+    client: TestClient, admin_headers: dict[str, str]
+) -> None:
+    blocked = client.put(
+        "/v1/admin/currencies/LKR", json={"is_active": False}, headers=admin_headers
+    )
+    assert blocked.status_code == 422
+    assert "default currency" in blocked.json()["error"]["message"]
+
+    client.patch("/v1/admin/settings", json={"default_currency": "USD"}, headers=admin_headers)
+    allowed = client.put(
+        "/v1/admin/currencies/LKR", json={"is_active": False}, headers=admin_headers
+    )
+    assert allowed.status_code == 200
+
+
+def test_catalog_falls_back_to_usd_when_the_default_is_inactive() -> None:
+    # Only possible through a direct database edit; the catalog must stay usable.
+    repository = InMemoryCatalogRepository(load_seed())
+    service = CatalogService(repository)
+
+    async def run() -> str:
+        await repository.update_currency("LKR", {"is_active": False})
+        return (await service.public_catalog()).settings.default_currency
+
+    assert asyncio.run(run()) == "USD"
 
 
 def test_prices_round_half_up(client: TestClient, admin_headers: dict[str, str]) -> None:

@@ -7,7 +7,7 @@ Description:
 
 Author: ChamathDilshanC
 Created: 2026-12-24
-Last Modified: 2026-12-24
+Last Modified: 2026-12-28
 """
 
 import time
@@ -59,6 +59,7 @@ def settings(tmp_path: Path) -> Settings:
         local_upload_dir=tmp_path / "uploads",
         public_base_url="http://testserver",
         max_upload_bytes=64 * 1024,
+        fx_rates_enabled=False,  # tests never call the live-rate sources
         _env_file=None,  # ignore any local .env
     )
 
