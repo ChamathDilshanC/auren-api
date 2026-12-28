@@ -45,6 +45,6 @@ testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
 
-
+# Vercel imports a module-level ASGI object; the factory itself cannot be loaded.
 [tool.vercel]
 entrypoint = "app.asgi:app"
