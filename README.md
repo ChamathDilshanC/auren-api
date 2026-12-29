@@ -1,5 +1,7 @@
 # auren-api
 
+[![Latest release](https://img.shields.io/github/v/release/ChamathDilshanC/auren-api?label=release&color=0d0d0d)](https://github.com/ChamathDilshanC/auren-api/releases/latest)
+
 FastAPI service for the AUREN lookbook store: the **public catalog and order endpoint** used
 by the storefront and the **admin API** used by the admin panel. It is the only component that
 writes to Supabase and the only holder of the service-role key.
