@@ -2,10 +2,11 @@
 Module: container.py
 
 Description:
-    Composition root: builds the repository, image storage, token verifier,
-    catalog service (with its live exchange-rate source) and the storefront
-    cache notifier for the configured backend. Tests build containers with
-    injected transports and key sources instead of patching globals.
+    Composition root: builds the repositories, image storage, token verifier,
+    the catalog, order, stock and drop services (with the live exchange-rate
+    source) and the storefront cache notifier for the configured backend. Tests
+    build containers with injected transports and key sources instead of patching
+    globals.
 
 Author: ChamathDilshanC
 Created: 2026-12-24
@@ -20,10 +21,16 @@ import httpx
 from app.core.config import Settings
 from app.core.security import SigningKeySource, TokenVerifier
 from app.repositories.base import CatalogRepository
+from app.repositories.commerce_base import CommerceRepository
+from app.repositories.commerce_memory import InMemoryCommerceRepository
+from app.repositories.commerce_supabase import SupabaseCommerceRepository
 from app.repositories.memory import InMemoryCatalogRepository, load_seed
 from app.repositories.supabase import SupabaseCatalogRepository
 from app.services.catalog_service import CatalogService
+from app.services.drop_service import DropService
 from app.services.fx_rates import ExchangeRateSource, LiveExchangeRates
+from app.services.order_service import OrderService
+from app.services.stock_service import StockService
 from app.services.storefront_cache import StorefrontCache, StorefrontRevalidator
 from app.storage.images import ImageStorage, LocalImageStorage, SupabaseImageStorage
 
@@ -34,15 +41,20 @@ class AppContainer:
 
     settings: Settings
     repository: CatalogRepository
+    commerce: CommerceRepository
     storage: ImageStorage
     verifier: TokenVerifier
     catalog: CatalogService
+    orders: OrderService
+    stock: StockService
+    drops: DropService
     rates: ExchangeRateSource | None = None
     storefront: StorefrontCache | None = None
 
     async def aclose(self) -> None:
         """Close network clients owned by the container."""
         await self.repository.aclose()
+        await self.commerce.aclose()
         await self.storage.aclose()
         if self.rates is not None:
             await self.rates.aclose()
@@ -71,6 +83,7 @@ def build_container(
         A ready container.
     """
     repository: CatalogRepository
+    commerce: CommerceRepository
     storage: ImageStorage
     service_key = (
         settings.supabase_service_role_key.get_secret_value()
@@ -79,6 +92,12 @@ def build_container(
     )
     if settings.data_backend == "supabase" and settings.supabase_url and service_key:
         repository = SupabaseCatalogRepository(
+            base_url=settings.supabase_url,
+            service_key=service_key,
+            timeout=settings.http_timeout_seconds,
+            transport=transport,
+        )
+        commerce = SupabaseCommerceRepository(
             base_url=settings.supabase_url,
             service_key=service_key,
             timeout=settings.http_timeout_seconds,
@@ -93,6 +112,7 @@ def build_container(
         )
     else:
         repository = InMemoryCatalogRepository(load_seed())
+        commerce = InMemoryCommerceRepository(repository)
         storage = LocalImageStorage(settings.local_upload_dir, settings.public_base_url)
 
     verifier = TokenVerifier(
@@ -124,12 +144,17 @@ def build_container(
         if settings.storefront_revalidate_url and settings.storefront_revalidate_secret
         else None
     )
+    catalog = CatalogService(repository, commerce, rates=rates)
     return AppContainer(
         settings=settings,
         repository=repository,
+        commerce=commerce,
         storage=storage,
         verifier=verifier,
-        catalog=CatalogService(repository, rates=rates),
+        catalog=catalog,
+        orders=OrderService(catalog, commerce),
+        stock=StockService(repository, commerce),
+        drops=DropService(repository, commerce),
         rates=rates,
         storefront=storefront,
     )

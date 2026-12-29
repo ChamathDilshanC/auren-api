@@ -12,6 +12,7 @@ Created: 2026-12-24
 Last Modified: 2026-12-28
 """
 
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Literal, Self
 from uuid import UUID
@@ -26,6 +27,7 @@ from pydantic import (
 )
 
 TagSide = Literal["left", "right"]
+Category = Literal["outerwear", "tops", "dresses", "bottoms", "footwear", "accessories"]
 CENT = Decimal("0.01")
 
 Fraction = Annotated[float, Field(ge=0, le=1)]
@@ -74,16 +76,23 @@ class ProductFields(BaseModel):
     description: LongText = ""
     composition: LongText = ""
     fit_care: LongText = ""
-    sizes: list[SizeLabel] = Field(default_factory=lambda: ["S", "M", "L", "XL"], min_length=1)
+    category: Category = Field(default="tops", description="Decides which sizes are allowed")
+    sizes: list[SizeLabel] = Field(
+        default_factory=lambda: ["S", "M", "L", "XL"], min_length=1, max_length=16
+    )
+    track_stock: bool = Field(
+        default=False, description="False: always available. True: limited by received stock"
+    )
     is_published: bool = True
 
 
 class Product(ProductFields):
-    """A stored product."""
+    """A stored product. `drop_id` is set through the drop, not on the product."""
 
     id: UUID
     look_id: UUID
     sort_order: int
+    drop_id: UUID | None = Field(default=None, description="The drop that releases this product")
 
 
 class ProductCreate(ProductFields):
@@ -109,7 +118,9 @@ class ProductUpdate(BaseModel):
     description: LongText | None = None
     composition: LongText | None = None
     fit_care: LongText | None = None
-    sizes: list[SizeLabel] | None = Field(default=None, min_length=1)
+    category: Category | None = None
+    sizes: list[SizeLabel] | None = Field(default=None, min_length=1, max_length=16)
+    track_stock: bool | None = None
     is_published: bool | None = None
     sort_order: int | None = Field(default=None, ge=0)
 
@@ -252,12 +263,71 @@ class ExchangeRates(BaseModel):
     as_of: str | None = Field(default=None, description="Live rates' publication date")
 
 
+class CategorySizes(BaseModel):
+    """The sizes a product category may use, smallest first."""
+
+    key: Category
+    label: str
+    sizes: list[str]
+
+
+class FootwearSize(BaseModel):
+    """One EU footwear size in the other systems (approximate; brands vary)."""
+
+    eu: str
+    uk: float
+    us_men: float
+    us_women: float
+    foot_cm: float = Field(description="Foot length that fits, in centimetres")
+
+
+class SizeGuide(BaseModel):
+    """Sizes per category and the footwear conversion chart."""
+
+    categories: list[CategorySizes]
+    footwear: list[FootwearSize]
+
+
+class CatalogDrop(BaseModel):
+    """A timed release as shoppers see it."""
+
+    id: UUID
+    name: str
+    note: str
+    starts_at: datetime
+    ends_at: datetime | None
+    max_per_order: int | None
+
+
+class CatalogProduct(Product):
+    """A product with what can be bought right now.
+
+    `stock` maps every offered size to the units available, capped so the exact
+    inventory is not published; null means the product is not limited by stock.
+    """
+
+    stock: dict[str, int] | None = None
+
+
+class CatalogLook(LookFields):
+    """A published look with its published products."""
+
+    id: UUID
+    sort_order: int
+    products: list[CatalogProduct]
+
+
 class Catalog(BaseModel):
-    """Public storefront catalog: published content only."""
+    """Public storefront catalog: published content only.
+
+    A product whose `drop_id` is not in `drops` cannot be bought.
+    """
 
     settings: StoreSettings
     currencies: list[Currency]
-    looks: list[Look]
+    looks: list[CatalogLook]
+    drops: list[CatalogDrop] = Field(default_factory=list)
+    size_guide: SizeGuide
     exchange_rates: ExchangeRates = Field(default_factory=lambda: ExchangeRates(source="stored"))
 
 
