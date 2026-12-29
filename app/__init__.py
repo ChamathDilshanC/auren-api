@@ -7,7 +7,7 @@ Description:
 
 Author: ChamathDilshanC
 Created: 2026-12-24
-Last Modified: 2026-12-24
+Last Modified: 2026-12-29
 """
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"

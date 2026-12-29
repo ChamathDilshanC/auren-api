@@ -7,7 +7,7 @@ Description:
 
 Author: ChamathDilshanC
 Created: 2026-12-24
-Last Modified: 2026-12-28
+Last Modified: 2026-12-29
 """
 
 from fastapi.testclient import TestClient
@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 def test_health_reports_backend(client: TestClient) -> None:
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "version": "0.1.0", "backend": "memory"}
+    assert response.json() == {"status": "ok", "version": "1.0.0", "backend": "memory"}
     assert response.headers["x-content-type-options"] == "nosniff"
 
 
